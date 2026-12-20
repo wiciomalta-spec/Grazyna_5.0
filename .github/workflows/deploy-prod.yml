@@ -2,11 +2,35 @@ name: deploy-to-k8s
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  validate-kubeconfig:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.30.0'
+
+      - name: Offline kubeconfig regression tests
+        run: bash .github/scripts/test-kubeconfig.sh
+
   build-test-deploy:
+    # Pull requests execute the synthetic regression tests only, never this job.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate-kubeconfig
     runs-on: ubuntu-latest
 
     steps:
@@ -14,6 +38,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -22,9 +47,7 @@ jobs:
 
       - name: Create .env file
         working-directory: ./frontend
-        run: |
-          echo "VITE_API_URL=http://localhost:3001/api" > .env.local
-          cat .env.local
+        run: echo "VITE_API_URL=http://localhost:3001/api" > .env.local
 
       - name: Install dependencies
         working-directory: ./frontend
@@ -38,13 +61,13 @@ jobs:
         working-directory: ./frontend
         run: npm run build
 
-      - name: Lint (opcjonalnie)
+      - name: Lint
         working-directory: ./frontend
-        run: npm run lint || true
+        run: npm run lint
 
-      - name: Test (opcjonalnie)
+      - name: Test
         working-directory: ./frontend
-        run: npm test || true
+        run: npm test -- --run
 
       - name: Setup kubectl
         uses: azure/setup-kubectl@v3
@@ -54,40 +77,21 @@ jobs:
       - name: Configure kubeconfig
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
-        run: |
-          mkdir -p $HOME/.kube
-
-          if [ -z "$KUBE_CONFIG" ]; then
-            echo "::error::KUBE_CONFIG secret is missing"
-            exit 1
-          fi
-
-          printf '%s' "$KUBE_CONFIG" > /tmp/kubeconfig.raw
-
-          if grep -q '^apiVersion:' /tmp/kubeconfig.raw; then
-            cp /tmp/kubeconfig.raw $HOME/.kube/config
-          else
-            if ! base64 --decode /tmp/kubeconfig.raw > /tmp/kubeconfig.decoded 2>/dev/null ||
-               ! grep -q '^apiVersion:' /tmp/kubeconfig.decoded; then
-              echo "::error::KUBE_CONFIG is neither a valid kubeconfig nor a base64-encoded kubeconfig"
-              exit 1
-            fi
-            cp /tmp/kubeconfig.decoded $HOME/.kube/config
-          fi
-
-          chmod 600 $HOME/.kube/config
-          rm -f /tmp/kubeconfig.raw /tmp/kubeconfig.decoded
+        run: bash .github/scripts/configure-kubeconfig.sh "$RUNNER_TEMP/grazyna-kubeconfig"
 
       - name: Verify cluster
         run: |
           kubectl version --client
-          kubectl config current-context
-          kubectl cluster-info
+          kubectl --kubeconfig "$RUNNER_TEMP/grazyna-kubeconfig" cluster-info
 
       - name: Apply manifests
-        run: kubectl apply -f k8s/
+        run: kubectl --kubeconfig "$RUNNER_TEMP/grazyna-kubeconfig" apply -f k8s/
 
       - name: Check rollout
         run: |
-          kubectl get deploy -A
-          kubectl get pods -A
+          kubectl --kubeconfig "$RUNNER_TEMP/grazyna-kubeconfig" get deploy -A
+          kubectl --kubeconfig "$RUNNER_TEMP/grazyna-kubeconfig" get pods -A
+
+      - name: Remove kubeconfig
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/grazyna-kubeconfig"
