@@ -118,3 +118,11 @@ monitor-reports/
 _cache/
 
 _reports_fixroot/
+
+# Security: local environment variants and private key containers
+.env.*
+!.env.example
+!.env.template
+*.pfx
+*.p12
+*.key
