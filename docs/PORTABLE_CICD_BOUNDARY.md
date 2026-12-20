@@ -23,3 +23,9 @@ This repository is a cloud/legacy integration candidate. Its runtime is **not** 
 2. Compare candidate files against local source with exact paths and SHA-256; do not copy this repository wholesale onto the portable installation.
 3. Stage only validated, narrowly scoped candidates in the existing quarantine, with tests and rollback evidence. Record the outcome in the existing verified project journal rather than creating a second memory engine.
 4. Production, local mutation, hardware access or remote execution requires a separate authorized stage. A successful cloud check does not enable these gates.
+
+## CI/CD-02 follow-up: compiler configuration
+
+- GitHub Actions run 50696833435 confirmed `BACKEND_SOURCE_BOUNDARY=PASS; ROOT_FILES=23`, followed by TS5107 and TS5101 from the installed TypeScript 6.0 compiler (exit 2). The diagnostic listing remains unchanged.
+- Move the root backend compiler to the NodeNext module and resolution model, matching its direct Node.js execution design and the existing nested compiler configuration. Remove the deprecated baseUrl; all existing path aliases already use explicit relative targets. Keep strict checks enabled and do not use ignoreDeprecations. This is a compilation candidate, not proof of correct backend runtime behavior.
+- The nested `backend/src/package.json` is an invalid standalone JSON fragment. The historical backup manifest also differs substantially from the active lockfile. Do not select or restore a dependency/runtime baseline without further verification; the compiler gate must remain blocking until real code passes.
