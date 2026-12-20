@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      confirm_deployment:
+        description: 'Explicitly authorize Kubernetes deployment (cloud only)'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -74,10 +80,72 @@ jobs:
         working-directory: ./frontend
         run: npm test -- --run
 
+  backend-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Work around the existing orphan gitlink: checkout v4 otherwise fails
+          # while traversing missing .gitmodules during immediate auth cleanup.
+          persist-credentials: true
+
+      - name: Remove checkout credentials
+        run: |
+          key=http.https://github.com/.extraheader
+          if git config --local --get-all "$key" >/dev/null; then
+            git config --local --unset-all "$key"
+          fi
+          if git config --local --get-all "$key" >/dev/null; then
+            echo "::error::Checkout credentials were not removed"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install locked backend dependencies without lifecycle scripts
+        working-directory: ./backend
+        run: npm ci --ignore-scripts
+
+      - name: Verify compiler source boundary
+        working-directory: ./backend
+        run: |
+          set -euo pipefail
+          node node_modules/typescript/bin/tsc --showConfig --project tsconfig.json > "$RUNNER_TEMP/grazyna-tsconfig.json"
+          node -e '
+            const c = require(process.argv[1]);
+            const files = c.files || [];
+            if (!files.some(f => f.endsWith("/src/index.ts"))) throw new Error("Backend entrypoint missing");
+            if (files.some(f => f.endsWith("/GRAZYNA_LARGE_OBJECT_DIAG.ts"))) throw new Error("Legacy diagnostic listing included in compiler");
+            console.log("BACKEND_SOURCE_BOUNDARY=PASS; ROOT_FILES=" + files.length);
+          ' "$RUNNER_TEMP/grazyna-tsconfig.json"
+
+      - name: Backend typecheck (no runtime execution)
+        working-directory: ./backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/grazyna-backend-typecheck.log"
+          status=0
+          node node_modules/typescript/bin/tsc --project tsconfig.json --noEmit --pretty false > "$log" 2>&1 || status=$?
+          count=$(awk '/error TS[0-9]+:/{n++} END{print n+0}' "$log")
+          printf 'BACKEND_TYPECHECK_EXIT=%s; TYPESCRIPT_ERRORS=%s\n' "$status" "$count"
+          head -n 40 "$log"
+          {
+            printf '### Backend TypeScript (no runtime execution)\n\n'
+            printf 'Exit code: %s; compiler errors: %s\n\n' "$status" "$count"
+            printf 'See the job log for the first 40 compiler lines.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f -- "$log"
+          exit "$status"
+
   build-test-deploy:
-    # Pull requests execute validation jobs only, never this job.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [validate-kubeconfig, frontend-tests]
+    # Default READ_ONLY: pushes and PRs validate; an explicit main-branch dispatch is required.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_deployment == true
+    needs: [validate-kubeconfig, frontend-tests, backend-typecheck]
     runs-on: ubuntu-latest
 
     steps:
