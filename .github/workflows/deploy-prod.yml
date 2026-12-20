@@ -52,14 +52,36 @@ jobs:
           version: 'v1.30.0'
 
       - name: Configure kubeconfig
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
         run: |
           mkdir -p $HOME/.kube
-          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > $HOME/.kube/config
+
+          if [ -z "$KUBE_CONFIG" ]; then
+            echo "::error::KUBE_CONFIG secret is missing"
+            exit 1
+          fi
+
+          printf '%s' "$KUBE_CONFIG" > /tmp/kubeconfig.raw
+
+          if grep -q '^apiVersion:' /tmp/kubeconfig.raw; then
+            cp /tmp/kubeconfig.raw $HOME/.kube/config
+          else
+            if ! base64 --decode /tmp/kubeconfig.raw > /tmp/kubeconfig.decoded 2>/dev/null ||
+               ! grep -q '^apiVersion:' /tmp/kubeconfig.decoded; then
+              echo "::error::KUBE_CONFIG is neither a valid kubeconfig nor a base64-encoded kubeconfig"
+              exit 1
+            fi
+            cp /tmp/kubeconfig.decoded $HOME/.kube/config
+          fi
+
           chmod 600 $HOME/.kube/config
+          rm -f /tmp/kubeconfig.raw /tmp/kubeconfig.decoded
 
       - name: Verify cluster
         run: |
           kubectl version --client
+          kubectl config current-context
           kubectl cluster-info
 
       - name: Apply manifests
