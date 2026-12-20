@@ -40,10 +40,44 @@ jobs:
       - name: Offline kubeconfig regression tests
         run: bash .github/scripts/test-kubeconfig.sh
 
+  frontend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Work around the existing orphan gitlink: checkout v4 otherwise fails
+          # while traversing missing .gitmodules during immediate auth cleanup.
+          persist-credentials: true
+
+      - name: Remove checkout credentials
+        run: |
+          key=http.https://github.com/.extraheader
+          if git config --local --get-all "$key" >/dev/null; then
+            git config --local --unset-all "$key"
+          fi
+          if git config --local --get-all "$key" >/dev/null; then
+            echo "::error::Checkout credentials were not removed"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+
+      - name: Frontend unit tests
+        working-directory: ./frontend
+        run: npm test -- --run
+
   build-test-deploy:
-    # Pull requests execute the synthetic regression tests only, never this job.
+    # Pull requests execute validation jobs only, never this job.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: validate-kubeconfig
+    needs: [validate-kubeconfig, frontend-tests]
     runs-on: ubuntu-latest
 
     steps:
@@ -90,10 +124,6 @@ jobs:
       - name: Lint
         working-directory: ./frontend
         run: npm run lint
-
-      - name: Test
-        working-directory: ./frontend
-        run: npm test -- --run
 
       - name: Setup kubectl
         uses: azure/setup-kubectl@v3
