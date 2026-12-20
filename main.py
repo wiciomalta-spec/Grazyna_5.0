@@ -21,43 +21,12 @@ import time
 # LOG
 # =========================
 def log(msg: str):
-#     ts = time.strftime("[%Y-%m-%d %H:%M:%S]")
+    ts = time.strftime("[%Y-%m-%d %H:%M:%S]")
     print(f"{ts} {msg}")
 
 # =========================
 # ACTION EXECUTION
 # =========================
-def execute_action(action: str):
-    log(f"[ACTION] {action}")
-
-    if action == "open_terminal":
-        subprocess.Popen(["powershell.exe"])
-
-    elif action == "restart_system":
-        os.execv(sys.executable, [sys.executable] + sys.argv)
-
-    elif action == "open_gpt":
-        print("🤖 GPT opened")
-
-    elif action == "open_data_analysis":
-        print("📊 Analysis opened")
-
-    elif action == "disable_voice":
-        print("🔇 Voice OFF")
-
-    elif action == "enable_voice":
-        print("🔊 Voice ON")
-
-    else:
-        print("⚠️ Unknown action")
-
-
-# =========================
-# CLI ENTRYPOINT
-# =========================
-
-
-
 # ===== CLI ACTION EXECUTION =====
 def execute_action(action):
     import subprocess, sys, os
